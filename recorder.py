@@ -39,7 +39,7 @@ def record_scenes_teacher():
     if not Path.is_dir(DATA_DIR):
         Path(DATA_DIR).mkdir()
         
-    for i in range(20, NUM_SCENES):
+    for i in range(31, NUM_SCENES):
         # Create a new random environment
         new_scene_path = make_scene(path=(Path(SCENE_DIR) / f'rand_scene_{i}.xml'), robot="../robot_model/Main_Robot-v8/Main_Robot-v8.xml")
 
