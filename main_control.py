@@ -15,8 +15,8 @@ import torch.nn.functional as F
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 # Distance in metres we want the ball to be away from the camera ideally
-# For now try setting to 15cm
-BALL_OPTIM_DIST = 0.15 
+# For now try setting to 20cm
+BALL_OPTIM_DIST = 0.2
 
 # The legs were exported a bit weird from Fusion 360
 # This just defines the hip joint, knee joint, and relative joint directions for each
@@ -228,38 +228,69 @@ def overlay(frame, res):
 
 # How we will move the ball around the scene 
 # If random is set to false we must provide a set of coordinates and timestamps to play back
-def move_ball(ball, ball_id, dt, d, speed=0.2, random=True, keyframes=None):
+def _gap(m, d, geom, robot, z, xy, min_gap):
+    """Gap (m) from the ball at xy to the closest robot surface, capped at min_gap,
+    plus the unit vector from the robot toward the ball (None if nothing is within min_gap)."""
+    pos = np.array([xy[0], xy[1], z])
+    d.geom_xpos[geom] = pos                                           # mj_geomDistance reads the ball's pose from here
+    lower = np.linalg.norm(d.geom_xpos[robot] - pos, axis=1) - m.geom_rbound[robot] - m.geom_size[geom, 0]
+    gap, away, ft = min_gap, None, np.zeros(6)
+    for g in robot[lower < min_gap]:                                  # cheap broad phase, exact distance when near
+        dist = mujoco.mj_geomDistance(m, d, geom, g, gap, ft)
+        if dist < gap:
+            gap, away = dist, pos - ft[3:]                            # ball centre minus the robot's closest point
+    return gap, (None if away is None else away / (np.linalg.norm(away) + 1e-9))
 
-    if random:
-        # If the ball is very close to the goal or it has been long enough,
-        # update the position of the ball
-        to_goal = ball["goal"] - ball["pos"]
-        if d.time > ball["next"] or np.linalg.norm(to_goal) < 0.05:
-            ball["goal"] = rng.uniform(LO, HI)
+def move_ball(ball, ball_id, dt, d, speed=0.25, min_gap=0.10, robot_body="Chassis_Back_1",
+              room_lo=(-1.85, -1.35), room_hi=(1.85, 1.35)):
+    """Wander around the room. If the robot gets within 2*min_gap, head away from it; if the next step would
+    still come closer than min_gap, hold still instead. Uses the ball dict {pos, vel, goal, next} as-is."""
+    m = d.model
+    if d.time == 0:
+        mujoco.mj_forward(m, d)                                       # robot geom poses are zeros until the first step
+    geom = int(m.body_geomadr[np.where(m.body_mocapid == ball_id)[0][0]])
+    robot = np.where(m.body_rootid[m.geom_bodyid] == m.body(robot_body).id)[0]     # every robot geom
+    z = d.mocap_pos[ball_id][2]
+    shown = d.mocap_pos[ball_id][:2].copy()                           # where the ball is right now
+    pos, vel, goal, nxt = ball["pos"], ball["vel"].copy(), ball["goal"], ball["next"]
 
-            # Move it after somewhere between 4 and 8 seconds
-            ball["next"] = d.time + rng.uniform(4.0, 8.0)
-            to_goal = ball["goal"] - ball["pos"]
+    # If robot is close, pick a goal on the far side and cancel any speed toward the robot
+    _, away = _gap(m, d, geom, robot, z, shown, 2 * min_gap)
+    if away is not None:
+        u = away[:2] / (np.linalg.norm(away[:2]) + 1e-9)
+        if np.dot(goal - pos, u) < 0.5:                               # current goal isn't already well away from the robot
+            goal, nxt = np.clip(pos + 0.8 * u, LO, HI), d.time + rng.uniform(2.0, 5.0)
+        vel -= min(0.0, vel @ u) * u
 
-        # Get the target direction vector to head towards the ball without dividing by 0 accidentally
-        want = speed * to_goal / (np.linalg.norm(to_goal) + 1e-9)
+    # Normal wandering toward the goal (ie. next keyframe)
+    to_goal = goal - pos
+    if d.time > nxt or np.linalg.norm(to_goal) < 0.05:
+        goal, nxt = rng.uniform(LO, HI), d.time + rng.uniform(2.0, 5.0)
+        to_goal = goal - pos
+    vel += (speed * to_goal / (np.linalg.norm(to_goal) + 1e-9) - vel) * min(1.0, dt / 0.5)
+    new_pos = pos + vel * dt
+    want = new_pos + rng.normal(0, 0.002, 2)                          # Simulated hand tremor
 
-        # Update velocity and position of the ball
-        ball["vel"] += (want - ball["vel"]) * min(1.0, dt / 0.5)
-        ball["pos"] += ball["vel"] * dt
-
-        # Add some jitter horizontally and update position of the ball
-        xy = ball["pos"] + rng.normal(0, 0.002, 2)
-        d.mocap_pos[ball_id] = [xy[0], xy[1], BALL_Z]
+    # Move there if it's clear of the robot, otherwise hold still
+    said = ball.setdefault("said", set())                             # so each message prints once per episode
+    if _gap(m, d, geom, robot, z, want, min_gap)[0] >= min_gap:
+        ball["pos"], ball["vel"], ball["goal"], ball["next"] = new_pos, vel, goal, nxt
+        new = want
     else:
-        if keyframes is None:
-            raise ValueError("playback_coords cannot be 'None' if random set to False")
+        ball["goal"], ball["next"] = goal, nxt                        # keep the new retreat goal even while held
+        if "held" not in said:
+            said.add("held"); print(f"[ball] t={d.time:.1f}s holding still: robot within {min_gap:.2f} m")
+        new = shown
+        gap, away = _gap(m, d, geom, robot, z, new, min_gap)
+        if gap < min_gap:                                             # the robot walked into the held ball: nudge it
+            if gap >= 0:
+                u = away[:2] / (np.linalg.norm(away[:2]) + 1e-9)
+                new = np.clip(new + (min_gap - gap) / max(np.linalg.norm(away[:2]), 0.3) * u, room_lo, room_hi)
+                ball["pos"] = ball["pos"] + (new - shown)
+            if _gap(m, d, geom, robot, z, new, min_gap)[0] < min_gap and "hit" not in said:
+                said.add("hit"); print(f"[ball] t={d.time:.1f}s COLLISION: can't keep the ball clear of the robot")
 
-        # Stop and hold if we finish the sequence
-        t = min(keyframes["t"][-1], d.time)        
-
-        # Interpolate based on current time and keyframes
-        d.mocap_pos[ball_id] = [np.interp(t, keyframes["t"], keyframes["ball"][:, i]) for i in range(3)]
+    d.mocap_pos[ball_id] = [new[0], new[1], z]
 
 # Load in the pytorch model we want to use
 def load_primary_model(model_file):
@@ -268,7 +299,7 @@ def load_primary_model(model_file):
     model.load_state_dict(ckpt["model"])
     model.eval()
 
-    mean, std_dev = ckpt["mean"].to(device), ckpt["std_dev"].to(device)
+    mean, std_dev = ckpt["mu"].to(device), ckpt["sd"].to(device)
 
     return model, mean, std_dev
 
@@ -302,7 +333,7 @@ def scene_update_loop(scene, recording_time=30, playback=False, old_log=None, co
     d = mujoco.MjData(m)
 
     # Load the primary model
-    model, mean, std_dev = load_primary_model("fetch_nn_10_epochs_0001_lr.pt") if controller == "primary" else None
+    model, mean, std_dev = load_primary_model("fetch_nn_10_epochs_0001_lr.pt") if controller == "primary" else [None, None, None]
 
     # Start up two cameras, one that goes on the robot (ie. what it sees)
     # and a second to view from afar for debug
@@ -346,7 +377,7 @@ def scene_update_loop(scene, recording_time=30, playback=False, old_log=None, co
         while v.is_running():
             t0 = time.time()
             d.ctrl[:] = trot(d.time, target[0], target[1], act, m)
-            move_ball(ball, ball_id, m.opt.timestep, d, random=(not playback), keyframes=old_log)
+            move_ball(ball, ball_id, m.opt.timestep, d)
             mujoco.mj_step(m, d)
 
             # These two if statements basically just output the current camera view to opencv
@@ -412,4 +443,5 @@ def scene_update_loop(scene, recording_time=30, playback=False, old_log=None, co
     return log
 
 if __name__ == '__main__':
-    scene_update_loop("scenes/rand_scene_2.xml", recording_time=30, playback=True, old_log=np.load("data/run_scene_0_take_3.npz"), controller="primary")
+    # scene_update_loop("scenes/rand_scene_2.xml", recording_time=30, playback=True, old_log=np.load("data/run_scene_0_take_3.npz"), controller="primary")
+    scene_update_loop("scenes/rand_scene_2.xml", recording_time=30, controller="baseline")
