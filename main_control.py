@@ -16,6 +16,7 @@ device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 # Distance in metres we want the ball to be away from the camera ideally
 # For now try setting to 20cm
+# The teacher uses "standoff", the baseline uses this value
 BALL_OPTIM_DIST = 0.2
 
 # The legs were exported a bit weird from Fusion 360
@@ -171,7 +172,7 @@ def get_target(ball_pos):
     return turn_dir, fwd_dir
 
 # The teacher controller that always has the ball's position
-def teacher(d, ball_id, ch, cam, standoff=0.30, k_turn=1.5, k_fwd=2.0, deadband=0.04):
+def teacher(d, ball_id, ch, cam, standoff=0.20, k_turn=3.5, k_fwd=4.0, deadband=0.02):
 
     # Rotation matrix of the ball relative to the chassis
     # Matmul with the camera's position relative to the ball to get the ball in the camera's coordinate frame
@@ -254,28 +255,44 @@ def move_ball(ball, ball_id, dt, d, speed=0.25, min_gap=0.10, robot_body="Chassi
     shown = d.mocap_pos[ball_id][:2].copy()                           # where the ball is right now
     pos, vel, goal, nxt = ball["pos"], ball["vel"].copy(), ball["goal"], ball["next"]
 
-    # If robot is close, pick a goal on the far side and cancel any speed toward the robot
+    # If robot is close pick a goal on the far side and cancel any speed toward the robot
     _, away = _gap(m, d, geom, robot, z, shown, 2 * min_gap)
     if away is not None:
         u = away[:2] / (np.linalg.norm(away[:2]) + 1e-9)
-        if np.dot(goal - pos, u) < 0.5:                               # current goal isn't already well away from the robot
-            goal, nxt = np.clip(pos + 0.8 * u, LO, HI), d.time + rng.uniform(2.0, 5.0)
+        a = np.linspace(0, 2 * np.pi, 16, endpoint=False)             # try 16 directions, clipped to the room, so a corner
+        cand = np.clip(pos + 0.8 * np.c_[np.cos(a), np.sin(a)],            # still gets a goal (sliding along a wall);
+                       np.add(room_lo, 0.05), np.subtract(room_hi, 0.05))  # the whole room is allowed, not just LO..HI
+        move = (cand - pos)[np.linalg.norm(cand - pos, axis=1) > 0.3]      # must actually go somewhere
+        if len(move):
+            score = move @ u                                          # how far each option gets from the robot
+            if np.dot(goal - pos, u) < min(0.5, score.max() - 0.05):  # keep the goal unless clearly worse (no flip-flopping)
+                goal, nxt = pos + move[np.argmax(score)], d.time + rng.uniform(2.0, 5.0)
         vel -= min(0.0, vel @ u) * u
 
-    # Normal wandering toward the goal (ie. next keyframe)
+    # Normal wandering toward the goal
     to_goal = goal - pos
     if d.time > nxt or np.linalg.norm(to_goal) < 0.05:
         goal, nxt = rng.uniform(LO, HI), d.time + rng.uniform(2.0, 5.0)
         to_goal = goal - pos
     vel += (speed * to_goal / (np.linalg.norm(to_goal) + 1e-9) - vel) * min(1.0, dt / 0.5)
     new_pos = pos + vel * dt
-    want = new_pos + rng.normal(0, 0.002, 2)                          # Simulated hand tremor
+    want = new_pos + rng.normal(0, 0.002, 2)                          # hand tremor
 
-    # Move there if it's clear of the robot, otherwise hold still
+    # Move there unless that gets closer to the robot than it is now (or than min_gap); else slide along it; else hold
     said = ball.setdefault("said", set())                             # so each message prints once per episode
-    if _gap(m, d, geom, robot, z, want, min_gap)[0] >= min_gap:
+    need = min(min_gap, _gap(m, d, geom, robot, z, shown, min_gap)[0]) - 1e-5   # never get closer than now (or than min_gap)
+    slide = want
+    if away is not None and _gap(m, d, geom, robot, z, want, min_gap)[0] < need:
+        u = away[:2] / (np.linalg.norm(away[:2]) + 1e-9)              # blocked: drop the part of the step toward the robot
+        step = want - shown                                           # keep only the sideways part, plus a slight drift away
+        slide = np.clip(shown + step + (max(step @ u, 0.5 * np.linalg.norm(step)) - step @ u) * u,
+                        np.add(room_lo, 0.05), np.subtract(room_hi, 0.05))
+    if _gap(m, d, geom, robot, z, want, min_gap)[0] >= need:
         ball["pos"], ball["vel"], ball["goal"], ball["next"] = new_pos, vel, goal, nxt
         new = want
+    elif _gap(m, d, geom, robot, z, slide, min_gap)[0] >= need:
+        ball["pos"], ball["vel"], ball["goal"], ball["next"] = new_pos + (slide - want), vel, goal, nxt
+        new = slide
     else:
         ball["goal"], ball["next"] = goal, nxt                        # keep the new retreat goal even while held
         if "held" not in said:
@@ -285,7 +302,8 @@ def move_ball(ball, ball_id, dt, d, speed=0.25, min_gap=0.10, robot_body="Chassi
         if gap < min_gap:                                             # the robot walked into the held ball: nudge it
             if gap >= 0:
                 u = away[:2] / (np.linalg.norm(away[:2]) + 1e-9)
-                new = np.clip(new + (min_gap - gap) / max(np.linalg.norm(away[:2]), 0.3) * u, room_lo, room_hi)
+                new = np.clip(new + (min_gap - gap) / max(np.linalg.norm(away[:2]), 0.3) * u,
+                              np.add(room_lo, 0.05), np.subtract(room_hi, 0.05))   # ball radius from the wall
                 ball["pos"] = ball["pos"] + (new - shown)
             if _gap(m, d, geom, robot, z, new, min_gap)[0] < min_gap and "hit" not in said:
                 said.add("hit"); print(f"[ball] t={d.time:.1f}s COLLISION: can't keep the ball clear of the robot")
@@ -326,7 +344,7 @@ def policy_step(model, onboard, acc, gyro, joints, mean, std_dev):
 # and IMU and joint data in arrays too
 # If it is run with playback enabled, it will simply play back a scene we give it
 # It can additionally specify whether or not to use the teacher or baseline or primary model
-def scene_update_loop(scene, recording_time=30, playback=False, old_log=None, controller="teacher"):
+def scene_update_loop(scene, recording_time=30, controller="teacher"):
     # Things we need to update with a new scene
     # Load in the default scene, and create a data object to hold the current scene state
     m = mujoco.MjModel.from_xml_path(scene)
@@ -401,25 +419,25 @@ def scene_update_loop(scene, recording_time=30, playback=False, old_log=None, co
                             target = policy_step(model, onboard, acc, gyro, read_joints(m, d, rng), mean, std_dev)
 
                 # Update the logs every camera frame to sync them up
-                if not playback:
-                    log.append(dict(
-                        t=d.time,
-                        img=cv2.resize(onboard, (128, 96)),
-                        acc=acc, gyro=gyro,
-                        q=read_joints(m, d, rng),
-                        label=target,
-                        ball=d.mocap_pos[ball_id].copy(), 
-                        cam=d.cam_xpos[cam].copy()
-                    ))
+                # if not playback:
+                log.append(dict(
+                    t=d.time,
+                    img=cv2.resize(onboard, (128, 96)),
+                    acc=acc, gyro=gyro,
+                    q=read_joints(m, d, rng),
+                    label=target,
+                    ball=d.mocap_pos[ball_id].copy(), 
+                    cam=d.cam_xpos[cam].copy()
+                ))
                 # If we are playing it back and likely using a non-teacher controller, we
                 # want to save the ball position, camera position, time, and label 
-                else:
-                    log.append(dict(
-                        t=d.time,
-                        label=target,
-                        ball=d.mocap_pos[ball_id].copy(), 
-                        cam=d.cam_xpos[cam].copy()
-                    ))
+                # else:
+                #     log.append(dict(
+                #         t=d.time,
+                #         label=target,
+                #         ball=d.mocap_pos[ball_id].copy(), 
+                #         cam=d.cam_xpos[cam].copy()
+                #     ))
                     
                 num_frames += 1 
 

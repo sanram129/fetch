@@ -13,19 +13,19 @@ from time import time
 from pathlib import Path
 
 # How many scenes to create, as well as how many times to run a path in the same scene
-NUM_SCENES = 25
+NUM_SCENES = 35
 TIMES_PER_SCENE = 4
 
 # Time in seconds to run a recording sample
 REC_TIME = 30
 
 SCENE_DIR = "scenes"
-DATA_DIR = "data"
+DATA_DIR = "teacher_rec"
 BASELINE_DATA_DIR = "baseline"
 MODEL_DATA_DIR = "models"
 
 # Either teacher, baseline, or primary
-RUN_TYPE = "primary"
+RUN_TYPE = "teacher"
 
 # Give it a scene.xml file, along with a main folder to save the data, and
 # it will save time-series camera data, and return joint, and IMU data over a run using the
@@ -39,14 +39,14 @@ def record_scenes_teacher():
     if not Path.is_dir(DATA_DIR):
         Path(DATA_DIR).mkdir()
         
-    for i in range(NUM_SCENES):
+    for i in range(20, NUM_SCENES):
         # Create a new random environment
         new_scene_path = make_scene(path=(Path(SCENE_DIR) / f'rand_scene_{i}.xml'), robot="../robot_model/Main_Robot-v8/Main_Robot-v8.xml")
 
         for j in range(TIMES_PER_SCENE):
             # Record the scene
             captured_data = main_control.scene_update_loop(scene=str(new_scene_path), 
-                                recording_time=REC_TIME, playback=False, old_log=None, controller="teacher")
+                                recording_time=REC_TIME, controller="teacher")
 
             # Save the scene as a numpy file
             np.savez_compressed(str(Path(DATA_DIR) / f"run_scene_{i}_take_{j}.npz"),
@@ -56,6 +56,7 @@ def record_scenes_teacher():
                 ball=np.stack([r["ball"] for r in captured_data]), cam=np.stack([r["cam"] for r in captured_data]))
 
 # Captures baseline data for use with stats later
+''' REMEMBER TO MODIFY THESE! WE NO LONGER USE PLAYBACK! '''
 def record_scenes_baseline():
     if not Path.is_dir(BASELINE_DATA_DIR):
         Path(BASELINE_DATA_DIR).mkdir()
