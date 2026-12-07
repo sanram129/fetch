@@ -18,7 +18,7 @@ device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 # The neural net itself in all its glory
 class FetchNN(torch.nn.Module):
-    def __init__(self, rnn_hidden_size=64):
+    def __init__(self, rnn_hidden_size=64, rnn_layers=2):
         super(FetchNN, self).__init__()
 
         # Size of the hidden state in the rnn
@@ -37,10 +37,10 @@ class FetchNN(torch.nn.Module):
 
         # Create the RNN layer which will need input of size 82:
         # 64 for the previous fc layer, 12 for joint angles, 6 for imu acc and gyro
-        self.rnn1 = nn.RNN(82, rnn_hidden_size, batch_first=True)
+        self.gru = nn.GRU(82, rnn_hidden_size, num_layers=rnn_layers, batch_first=True)
 
         # Final FC layers for output
-        self.final_fc1 = nn.Linear(64, 16)
+        self.final_fc1 = nn.Linear(rnn_hidden_size, 16)
         self.final_fc2 = nn.Linear(16, 2)
 
     def forward(self, camera_img, sensor_data):
@@ -65,7 +65,7 @@ class FetchNN(torch.nn.Module):
         x = torch.cat((x, sensor_data), dim=-1)
 
         # Set starting hidden state to be zeroed out and pass to rnn
-        out, _ = self.rnn1(x)
+        out, _ = self.gru(x)
 
         # Final ANN gets last RNN output
         x = F.relu(self.final_fc1(out))
