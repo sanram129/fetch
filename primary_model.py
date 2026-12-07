@@ -75,7 +75,7 @@ class FetchNN(torch.nn.Module):
 def process_dataset():
     # Load in all the data and put it in an array
     runs = []
-    for f in sorted(glob.glob("data/run_*.npz")):
+    for f in sorted(glob.glob("teacher_rec/run_*.npz")):
         data = np.load(f)
         runs.append((torch.from_numpy(data["img"]), 
                 torch.from_numpy(np.concatenate([data["acc"], data["gyro"], data["q"]], 1)).float(), 
@@ -145,7 +145,7 @@ def right_way_accuracy(pred, gt):
         return float("nan")
     return (np.sign(pred[mask, 0]) == np.sign(gt[mask, 0])).mean()
 
-def train(model, train_data, val_data, num_epochs=20, learning_rate=0.001):
+def train_and_test(model, train_data, val_data, test_data, num_epochs=20, learning_rate=0.001):
     # Random seed lol
     torch.manual_seed(67)
     model.to(device) # Move to gpu
@@ -202,6 +202,18 @@ def train(model, train_data, val_data, num_epochs=20, learning_rate=0.001):
         print(f"epoch {epoch+1:2d}/{num_epochs} | loss {tl:.4f}/{vl:.4f} | "
               f"mae {tae:.3f}/{vae:.3f} | sign acc {tsa:.2f}/{vsa:.2f}")
 
+        # Save model every 5 epochs
+        if (epoch + 1) % 5 == 0:
+            # Save the model
+            torch.save({
+                "model": fetch_model.state_dict(),
+                "mean": mean, "std_dev": std_dev,                       
+                "rnn_hidden_size": 64,
+            }, f"fetch_nn_gru_{num_epochs}_epochs_{lr}_lr.pt")
+
+    test_l, test_ae, test_sa = run_epoch(test_data, False)
+    print(f"Testing loss: {test_l} | mean abs error: {test_ae} | sign accuracy: {test_sa}")
+
     return model, stats
 
 # Plot loss, mean abs error, and sign accuracy per epoch
@@ -234,13 +246,6 @@ if __name__ == '__main__':
 
     # Actually train the model, then plot the data after all epochs
     lr = 0.001
-    num_epochs = 10
-    fetch_model, stats = train(fetch_model, train_dl, val_dl, num_epochs=num_epochs, learning_rate=lr)
+    num_epochs = 30
+    fetch_model, stats = train_and_test(fetch_model, train_dl, val_dl, test_dl, num_epochs=num_epochs, learning_rate=lr)
     plot_hist(stats)
-
-    # Save the model
-    torch.save({
-        "model": fetch_model.state_dict(),
-        "mean": mean, "std_dev": std_dev,                       
-        "rnn_hidden_size": 64,
-    }, f"fetch_nn_{num_epochs}_epochs_{lr}_lr.pt")

@@ -1,0 +1,37 @@
+<mujoco model="scene_rand">
+    <compiler meshdir=".." />
+  <include file="../robot_model/Main_Robot-v8/Main_Robot-v8.xml"/>
+  <visual>
+    <headlight ambient="0.19 0.19 0.19" diffuse="0.57 0.57 0.57" specular="0 0 0"/>
+    <global azimuth="130" elevation="-25"/>
+    <map znear="0.005"/>
+  </visual>
+  <asset>
+    <texture type="skybox" builtin="gradient" rgb1="0.998 0.926 0.842" rgb2="0.353 0.242 0.270" width="512" height="3072"/>
+    <texture type="2d" name="tile" builtin="checker" width="300" height="300" rgb1="0.364 0.360 0.414" rgb2="0.533 0.532 0.413"/>
+    <material name="floor" texture="tile" texrepeat="11 10" reflectance="0.05"/>
+  </asset>
+  <worldbody>
+    <light pos="0.20 -0.26 2.34" dir="0.24 -0.26 -1" diffuse="0.35 0.35 0.34" castshadow="false"/>
+    <geom name="floor" type="plane" size="2.0 1.5 0.05" material="floor" contype="1" conaffinity="1" friction="0.97 0.005 0.0001"/>
+    <geom name="wall_a" type="box" pos="-2.05 0 0.75" size="0.05 1.6 0.75" rgba="0.729 0.723 0.590 1" contype="1" conaffinity="1"/>
+    <geom name="wall_b" type="box" pos="2.05 0 0.75" size="0.05 1.6 0.75" rgba="0.585 0.751 0.410 1" contype="1" conaffinity="1"/>
+    <geom name="wall_c" type="box" pos="0 -1.55 0.75" size="2.1 0.05 0.75" rgba="0.784 0.414 0.420 1" contype="1" conaffinity="1"/>
+    <geom name="wall_d" type="box" pos="0 1.55 0.75" size="2.1 0.05 0.75" rgba="0.691 0.666 0.690 1" contype="1" conaffinity="1"/>
+    <geom type="box" pos="-0.39 -0.67 0.0020" size="0.31 0.34 0.002" rgba="0.536 0.657 0.054 1" contype="1" conaffinity="1" friction="0.73 0.005 0.0001"/>
+    <geom type="cylinder" pos="-1.69 0.25 0.0055" size="0.18 0.001" rgba="0.295 0.220 0.446 1" contype="0" conaffinity="0"/>
+    <geom type="cylinder" pos="0.35 1.08 0.0055" size="0.21 0.001" rgba="0.413 0.095 0.816 1" contype="0" conaffinity="0"/>
+    <geom type="cylinder" pos="-0.79 -0.72 0.0055" size="0.17 0.001" rgba="0.430 0.250 0.059 1" contype="0" conaffinity="0"/>
+    <geom type="cylinder" pos="-0.02 -0.84 0.0055" size="0.05 0.001" rgba="0.167 0.636 0.225 1" contype="0" conaffinity="0"/>
+    <geom type="sphere" pos="-0.46 0.20 0.034" size="0.034" rgba="0.644 0.172 0.083 1" contype="0" conaffinity="0"/>
+    <geom type="sphere" pos="-0.04 -1.08 0.044" size="0.044" rgba="0.940 0.520 0.300 1" contype="0" conaffinity="0"/>
+    <geom type="sphere" pos="0.40 0.38 0.055" size="0.055" rgba="0.971 0.187 0.421 1" contype="0" conaffinity="0"/>
+    <geom type="box" pos="0.16 1.49 0.39" size="0.285 0.005 0.100" rgba="0.563 0.998 0.765 1" contype="0" conaffinity="0"/>
+    <geom type="box" pos="1.72 -1.49 1.31" size="0.159 0.005 0.084" rgba="0.499 0.204 0.345 1" contype="0" conaffinity="0"/>
+    <geom type="box" pos="-1.42 1.49 0.62" size="0.374 0.005 0.157" rgba="0.190 0.194 0.665 1" contype="0" conaffinity="0"/>
+    <geom type="box" pos="-1.99 -0.60 0.99" size="0.005 0.183 0.088" rgba="0.204 0.452 0.657 1" contype="0" conaffinity="0"/>
+    <geom type="box" pos="1.65 1.38 0.19" size="0.23 0.10 0.19" rgba="0.511 0.285 0.902 1" contype="0" conaffinity="0"/>
+    <geom type="box" pos="-1.15 -1.36 0.17" size="0.11 0.12 0.17" rgba="0.933 0.318 0.372 1" contype="0" conaffinity="0"/>
+    <body name="ball" mocap="true" pos="-0.9 0 0.12"><geom name="ball_geom" type="sphere" size="0.05" rgba="0.78 0.13 0.11 1" contype="0" conaffinity="0"/></body>
+  </worldbody>
+</mujoco>

@@ -317,7 +317,7 @@ def load_primary_model(model_file):
     model.load_state_dict(ckpt["model"])
     model.eval()
 
-    mean, std_dev = ckpt["mu"].to(device), ckpt["sd"].to(device)
+    mean, std_dev = ckpt["mean"].to(device), ckpt["std_dev"].to(device)
 
     return model, mean, std_dev
 
@@ -351,7 +351,7 @@ def scene_update_loop(scene, recording_time=30, controller="teacher"):
     d = mujoco.MjData(m)
 
     # Load the primary model
-    model, mean, std_dev = load_primary_model("fetch_nn_10_epochs_0001_lr.pt") if controller == "primary" else [None, None, None]
+    model, mean, std_dev = load_primary_model("fetch_nn_gru_30_epochs_0.001_lr.pt") if controller == "primary" else [None, None, None]
 
     # Start up two cameras, one that goes on the robot (ie. what it sees)
     # and a second to view from afar for debug
